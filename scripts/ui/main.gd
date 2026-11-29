@@ -25,6 +25,16 @@ var plant_view: TextureRect
 var frame_clock: float = 0.0
 var animation_frame: int = 0
 var save_clock: float = 0.0
+var mini_game_active: bool = false
+var mini_game_finished: bool = false
+var mini_game_remaining: float = 30.0
+var mini_game_score: int = 0
+var mini_game_missed: int = 0
+var mini_game_last_reward: int = 0
+var mini_game_area: Control
+var mini_game_timer_label: Label
+var mini_game_score_label: Label
+var mini_game_targets: Array[Button] = []
 
 
 func _ready() -> void:
@@ -48,6 +58,8 @@ func _process(delta: float) -> void:
 		_save_progress()
 		if current_screen == "home":
 			_render()
+	if current_screen == "games" and mini_game_active:
+		_tick_drop_game(delta)
 
 
 func _notification(what: int) -> void:
@@ -113,6 +125,7 @@ func _render() -> void:
 	page.add_child(_build_header())
 	match current_screen:
 		"plants": _build_collection(page)
+		"games": _build_games(page)
 		"daily": _build_daily(page)
 		"settings": _build_settings(page)
 		_: _build_home(page)
@@ -156,6 +169,10 @@ func _build_home(page: VBoxContainer) -> void:
 	var name_line: String = "%s  ·  %s" % [GameRules.species_name(species), GameRules.growth_stage_name(stage)]
 	if is_dead:
 		name_line = "%s  ·  Зів'яв" % GameRules.species_name(species)
+	elif str(plant.get("status", "alive")) == "sick":
+		name_line += "  ·  Хворіє"
+	elif float(plant.get("water", 0.0)) < 25.0:
+		name_line += "  ·  Хоче пити"
 	var plant_name: Label = _label(name_line, 16, INK)
 	plant_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	page.add_child(plant_name)
@@ -309,6 +326,36 @@ func _build_daily(page: VBoxContainer) -> void:
 		page.add_child(_label(feedback_text, 13, DEEP_GREEN))
 
 
+func _build_games(page: VBoxContainer) -> void:
+	page.add_child(_label("Мінігра: спіймай краплі", 19, INK))
+	page.add_child(_label("Торкнися крапель, поки не минули 30 секунд. За кожні 3 краплі — листочок. Денна винагорода обмежена 20 листочками.", 12, INK))
+	page.add_child(_label("Рекорд: %d  ·  Ігор зіграно: %d" % [int(game_data.get("best_drop_score", 0)), int(game_data.get("drop_games_played", 0))], 12, INK))
+	if mini_game_finished:
+		var today: int = int(floor(float(Time.get_unix_time_from_system()) / 86400.0))
+		var daily_reward: int = int(game_data.get("drop_rewarded_today", 0)) if int(game_data.get("drop_reward_day", -1)) == today else 0
+		page.add_child(_label("Результат: %d крапель · пропущено %d · нагорода %d 🍃" % [mini_game_score, mini_game_missed, mini_game_last_reward], 14, INK))
+		page.add_child(_label("Сьогодні в іграх отримано %d/20 листочків." % daily_reward, 12, INK))
+		page.add_child(_button("Зіграти ще раз", _start_drop_game, 48))
+		return
+	mini_game_timer_label = _label("Час: 30", 14, INK)
+	mini_game_score_label = _label("Спіймано: 0  ·  Пропущено: 0", 14, INK)
+	page.add_child(mini_game_timer_label)
+	page.add_child(mini_game_score_label)
+	mini_game_area = Control.new()
+	mini_game_area.clip_contents = true
+	mini_game_area.custom_minimum_size = Vector2(0, 230)
+	mini_game_area.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	page.add_child(mini_game_area)
+	mini_game_targets.clear()
+	for index: int in range(3):
+		var target: Button = _button("💧", _on_drop_caught.bind(index), 44)
+		target.custom_minimum_size.x = 48
+		target.add_theme_font_size_override("font_size", 20)
+		mini_game_area.add_child(target)
+		mini_game_targets.append(target)
+		_spawn_drop(target, index)
+
+
 func _build_settings(page: VBoxContainer) -> void:
 	page.add_child(_label("Налаштування", 20, INK))
 	page.add_child(_label("Прогрес зберігається на цьому пристрої. Час догляду продовжується, коли гра закрита.", 13, INK))
@@ -325,6 +372,7 @@ func _build_navigation() -> HBoxContainer:
 	var entries: Array[Dictionary] = [
 		{"id": "home", "label": "Дім"},
 		{"id": "plants", "label": "Рослини"},
+		{"id": "games", "label": "Ігри"},
 		{"id": "daily", "label": "Щодня"},
 		{"id": "settings", "label": "Налашт."}
 	]
@@ -432,6 +480,70 @@ func _on_claim_task() -> void:
 func _on_navigate(screen: String) -> void:
 	current_screen = screen
 	feedback_text = ""
+	if screen == "games" and not mini_game_active and not mini_game_finished:
+		_start_drop_game()
+		return
+	_render()
+
+
+func _start_drop_game() -> void:
+	mini_game_active = true
+	mini_game_finished = false
+	mini_game_remaining = 30.0
+	mini_game_score = 0
+	mini_game_missed = 0
+	mini_game_last_reward = 0
+	current_screen = "games"
+	_render()
+	for index: int in range(mini_game_targets.size()):
+		_spawn_drop(mini_game_targets[index], index)
+
+
+func _tick_drop_game(delta: float) -> void:
+	mini_game_remaining = maxf(0.0, mini_game_remaining - delta)
+	if is_instance_valid(mini_game_timer_label):
+		mini_game_timer_label.text = "Час: %d" % ceili(mini_game_remaining)
+	for index: int in range(mini_game_targets.size()):
+		var target: Button = mini_game_targets[index]
+		if not is_instance_valid(target):
+			continue
+		target.position.y += delta * (105.0 + float(index * 18))
+		if target.position.y > mini_game_area.size.y:
+			mini_game_missed += 1
+			_spawn_drop(target, index)
+	_update_drop_score_label()
+	if mini_game_remaining <= 0.0:
+		_finish_drop_game()
+
+
+func _spawn_drop(target: Button, index: int) -> void:
+	var area_width: float = mini_game_area.size.x if is_instance_valid(mini_game_area) and mini_game_area.size.x > 48.0 else maxf(100.0, get_viewport_rect().size.x - 28.0)
+	var max_x: float = maxf(0.0, area_width - 48.0)
+	var x: float = randf_range(0.0, max_x) if max_x > 0.0 else 0.0
+	target.position = Vector2(x, -48.0 - float(index * 64))
+
+
+func _on_drop_caught(index: int) -> void:
+	if not mini_game_active or index < 0 or index >= mini_game_targets.size():
+		return
+	mini_game_score = mini(mini_game_score + 1, 30)
+	_spawn_drop(mini_game_targets[index], index)
+	_update_drop_score_label()
+
+
+func _update_drop_score_label() -> void:
+	if is_instance_valid(mini_game_score_label):
+		mini_game_score_label.text = "Спіймано: %d  ·  Пропущено: %d" % [mini_game_score, mini_game_missed]
+
+
+func _finish_drop_game() -> void:
+	if not mini_game_active:
+		return
+	mini_game_active = false
+	mini_game_finished = true
+	var result: Dictionary = GameRules.record_drop_game(game_data, mini_game_score, Time.get_unix_time_from_system())
+	mini_game_last_reward = int(result.get("reward", 0))
+	_save_progress()
 	_render()
 
 

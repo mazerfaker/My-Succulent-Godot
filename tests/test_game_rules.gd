@@ -9,6 +9,7 @@ func _initialize() -> void:
 	_test_new_game_and_care()
 	_test_collection_and_save_economy()
 	_test_daily_claims()
+	_test_drop_game_rewards()
 	_test_offline_decay_and_replant()
 	_test_art_atlas_dimensions()
 	if failures > 0:
@@ -63,6 +64,21 @@ func _test_daily_claims() -> void:
 	_expect(int(game.get("leaves", 0)) == before + 5, "A duplicate reward must not mint extra leaves.")
 
 
+func _test_drop_game_rewards() -> void:
+	var now_epoch: int = 1_800_000_000
+	var game: Dictionary = Rules.create_new_game(now_epoch)
+	var first: Dictionary = Rules.record_drop_game(game, 40, now_epoch)
+	_expect(int(first.get("score", -1)) == 30, "Mini-game scores must be clamped to 30.")
+	_expect(int(first.get("reward", -1)) == 10, "A score of 30 should award 10 leaves.")
+	_expect(int(game.get("best_drop_score", 0)) == 30, "The mini-game high score should persist.")
+	Rules.record_drop_game(game, 30, now_epoch + 10)
+	var capped: Dictionary = Rules.record_drop_game(game, 30, now_epoch + 20)
+	_expect(int(capped.get("reward", -1)) == 0, "Daily mini-game rewards should stop at 20 leaves.")
+	_expect(int(game.get("drop_rewarded_today", 0)) == 20, "Mini-game reward accounting should respect the daily cap.")
+	var next_day: Dictionary = Rules.record_drop_game(game, 30, now_epoch + 86400)
+	_expect(int(next_day.get("reward", 0)) == 10, "The mini-game reward cap should reset on the next day.")
+
+
 func _test_offline_decay_and_replant() -> void:
 	var now_epoch: int = 1_800_000_000
 	var game: Dictionary = Rules.create_new_game(now_epoch)
@@ -96,4 +112,3 @@ func _test_art_atlas_dimensions() -> void:
 func _asset_for_species(species: String) -> String:
 	var index: int = Rules.SPECIES.find(species)
 	return "plant_%02d_%s.png" % [index, species]
-

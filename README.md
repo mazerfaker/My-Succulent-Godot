@@ -11,10 +11,11 @@ This first foundation includes:
 - Water, play, rest, and tap reactions; gradual offline meter decay, sickness, death, and paid replanting.
 - Multiple saved plants, species purchases, daily rewards, and a once-per-day care task.
 - Versioned JSON saves under `user://`, a backup copy, and fallback when the primary save is invalid.
+- A touch mini-game for catching falling drops, with a saved high score and a 20-leaf daily reward cap.
 - Ukrainian collection, rewards, and settings screens, plus a responsive bottom navigation bar.
 - GitHub Actions checks and Windows x64 / Android debug export jobs.
 
-This is an early playable foundation, not the complete remake. Mini-games, legendary skins and evolutions, achievements, the full weather system, Android scheduled notifications, and broader animation states remain to be implemented. The CI job is the source of truth for whether imports, checks, and exports pass; no APK or Windows build is claimed until a run succeeds.
+This is an early playable foundation, not the complete remake. Five more mini-games, legendary skins and evolutions, achievements, the full weather system, Android scheduled notifications, and broader animation states remain to be implemented. The CI job is the source of truth for whether imports, checks, and exports pass; no APK or Windows build is claimed until a run succeeds.
 
 ## Open and run
 

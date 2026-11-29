@@ -27,7 +27,11 @@ static func create_new_game(now_epoch: int) -> Dictionary:
 		"daily_streak": 0,
 		"task_day": -1,
 		"task_care_count": 0,
-		"task_claimed": false
+		"task_claimed": false,
+		"best_drop_score": 0,
+		"drop_games_played": 0,
+		"drop_reward_day": -1,
+		"drop_rewarded_today": 0
 	}
 
 
@@ -228,6 +232,30 @@ static func claim_care_task(save_data: Dictionary, now_epoch: int) -> Dictionary
 	save_data["task_claimed"] = true
 	save_data["leaves"] = int(save_data.get("leaves", 0)) + 10
 	return {"ok": true, "message": "Завдання виконано: +10 листочків!"}
+
+
+static func record_drop_game(save_data: Dictionary, score: int, now_epoch: int) -> Dictionary:
+	var today: int = int(floor(float(now_epoch) / 86400.0))
+	if int(save_data.get("drop_reward_day", -1)) != today:
+		save_data["drop_reward_day"] = today
+		save_data["drop_rewarded_today"] = 0
+	var final_score: int = clampi(score, 0, 30)
+	var best_score: int = maxi(int(save_data.get("best_drop_score", 0)), final_score)
+	var games_played: int = int(save_data.get("drop_games_played", 0)) + 1
+	var reward_before: int = int(save_data.get("drop_rewarded_today", 0))
+	var possible_reward: int = int(floor(float(final_score) / 3.0))
+	var reward: int = mini(possible_reward, maxi(0, 20 - reward_before))
+	save_data["best_drop_score"] = best_score
+	save_data["drop_games_played"] = games_played
+	save_data["drop_rewarded_today"] = reward_before + reward
+	save_data["leaves"] = int(save_data.get("leaves", 0)) + reward
+	return {
+		"ok": true,
+		"score": final_score,
+		"best_score": best_score,
+		"reward": reward,
+		"games_played": games_played
+	}
 
 
 static func _action_message(action: String) -> String:
