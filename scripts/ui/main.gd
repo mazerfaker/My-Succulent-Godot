@@ -298,18 +298,33 @@ func _build_home(page: VBoxContainer) -> void:
 		replant.disabled = int(game_data.get("leaves", 0)) < GameRules.REPLANT_COST
 		page.add_child(replant)
 	else:
+		var care_panel: PanelContainer = PanelContainer.new()
+		care_panel.add_theme_stylebox_override("panel", _card_style())
+		var care_stack: VBoxContainer = VBoxContainer.new()
+		care_stack.add_theme_constant_override("separation", 5)
+		care_panel.add_child(care_stack)
+		var care_heading: Label = _label("ДОГЛЯД", 10, DEEP_GREEN)
+		care_heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		care_stack.add_child(care_heading)
 		var actions: HBoxContainer = HBoxContainer.new()
-		actions.add_theme_constant_override("separation", 6)
-		var water_button: Button = _button("Полити", _on_water, 48)
-		var play_button: Button = _button("Грати", _on_play, 48)
-		var rest_button: Button = _button("Відпочити", _on_rest, 48)
+		actions.add_theme_constant_override("separation", 7)
+		var water_button: Button = _button("Полити", _on_water, 50)
+		var play_button: Button = _button("Грати", _on_play, 50)
+		var rest_button: Button = _button("Відпочити", _on_rest, 50)
 		water_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		play_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		rest_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		water_button.disabled = float(plant.get("water", 0.0)) >= 98.0
+		play_button.disabled = float(plant.get("energy", 0.0)) < 8.0
+		rest_button.disabled = float(plant.get("energy", 0.0)) >= 98.0
+		water_button.tooltip_text = "Підняти рівень води й підтримати ріст."
+		play_button.tooltip_text = "Покращити настрій; потрібна енергія."
+		rest_button.tooltip_text = "Відновити енергію сукулента."
 		actions.add_child(water_button)
 		actions.add_child(play_button)
 		actions.add_child(rest_button)
-		page.add_child(actions)
+		care_stack.add_child(actions)
+		page.add_child(care_panel)
 	if not feedback_text.is_empty():
 		var feedback: Label = _label(feedback_text, 12, DEEP_GREEN)
 		feedback.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -459,24 +474,32 @@ func _build_settings(page: VBoxContainer) -> void:
 		page.add_child(_label(feedback_text, 13, DEEP_GREEN))
 
 
-func _build_navigation() -> HBoxContainer:
+func _build_navigation() -> Control:
+	var panel: PanelContainer = PanelContainer.new()
+	panel.custom_minimum_size.y = 60
+	panel.add_theme_stylebox_override("panel", _navigation_bar_style())
 	var bar: HBoxContainer = HBoxContainer.new()
-	bar.custom_minimum_size.y = 48
 	bar.add_theme_constant_override("separation", 5)
+	panel.add_child(bar)
 	var entries: Array[Dictionary] = [
 		{"id": "home", "label": "Дім"},
-		{"id": "plants", "label": "Рослини"},
+		{"id": "plants", "label": "Види"},
 		{"id": "games", "label": "Ігри"},
 		{"id": "daily", "label": "Щодня"},
 		{"id": "settings", "label": "Налашт."}
 	]
 	for entry: Dictionary in entries:
-		var button: Button = _button(str(entry["label"]), _on_navigate.bind(str(entry["id"])), 46)
+		var is_active: bool = str(entry["id"]) == current_screen
+		var button: Button = _button(str(entry["label"]), _on_navigate.bind(str(entry["id"])), 48)
 		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		if str(entry["id"]) == current_screen:
-			button.modulate = LIGHT_GREEN
+		button.add_theme_font_size_override("font_size", 12)
+		button.add_theme_color_override("font_color", INK)
+		button.add_theme_stylebox_override("normal", _navigation_button_style(is_active))
+		button.add_theme_stylebox_override("hover", _button_style(LIGHT_GREEN))
+		button.add_theme_stylebox_override("pressed", _button_style(Color("#759b5b"), false))
+		button.add_theme_stylebox_override("disabled", _button_style(Color("#c1cea5"), false))
 		bar.add_child(button)
-	return bar
+	return panel
 
 
 func _plant_for_species(species: String) -> Dictionary:
@@ -677,17 +700,19 @@ func _button(caption: String, callback: Callable, min_height: int = 44) -> Butto
 	button.custom_minimum_size.y = min_height
 	button.add_theme_font_size_override("font_size", 14)
 	button.add_theme_color_override("font_color", INK)
+	button.add_theme_color_override("font_disabled_color", DEEP_GREEN)
 	button.add_theme_color_override("font_hover_color", INK)
 	button.add_theme_color_override("font_pressed_color", INK)
 	button.add_theme_stylebox_override("normal", _button_style(MID_GREEN))
 	button.add_theme_stylebox_override("hover", _button_style(LIGHT_GREEN))
-	button.add_theme_stylebox_override("pressed", _button_style(Color("#759b5b")))
-	button.add_theme_stylebox_override("disabled", _button_style(Color("#b9c9a0")))
+	button.add_theme_stylebox_override("pressed", _button_style(Color("#759b5b"), false))
+	button.add_theme_stylebox_override("disabled", _button_style(Color("#c1cea5"), false))
+	button.add_theme_stylebox_override("focus", _focus_button_style())
 	button.pressed.connect(callback)
 	return button
 
 
-func _button_style(color: Color) -> StyleBoxFlat:
+func _button_style(color: Color, raised: bool = true) -> StyleBoxFlat:
 	var style: StyleBoxFlat = StyleBoxFlat.new()
 	style.bg_color = color
 	style.border_color = DEEP_GREEN
@@ -701,6 +726,48 @@ func _button_style(color: Color) -> StyleBoxFlat:
 	style.corner_radius_bottom_right = 3
 	style.content_margin_left = 5
 	style.content_margin_right = 5
+	style.content_margin_top = 4
+	style.content_margin_bottom = 4
+	if raised:
+		style.shadow_color = Color("#263d32")
+		style.shadow_size = 2
+		style.shadow_offset = Vector2(0, 2)
+	return style
+
+
+func _focus_button_style() -> StyleBoxFlat:
+	var style: StyleBoxFlat = _button_style(CREAM, true)
+	style.border_color = INK
+	style.border_width_left = 3
+	style.border_width_top = 3
+	style.border_width_right = 3
+	style.border_width_bottom = 3
+	return style
+
+
+func _navigation_bar_style() -> StyleBoxFlat:
+	var style: StyleBoxFlat = StyleBoxFlat.new()
+	style.bg_color = Color("#c8daa0")
+	style.border_color = DEEP_GREEN
+	style.border_width_left = 2
+	style.border_width_top = 2
+	style.border_width_right = 2
+	style.border_width_bottom = 2
+	style.corner_radius_top_left = 4
+	style.corner_radius_top_right = 4
+	style.corner_radius_bottom_left = 4
+	style.corner_radius_bottom_right = 4
+	style.content_margin_left = 5
+	style.content_margin_right = 5
+	style.content_margin_top = 5
+	style.content_margin_bottom = 5
+	return style
+
+
+func _navigation_button_style(is_active: bool) -> StyleBoxFlat:
+	var style: StyleBoxFlat = _button_style(LIGHT_GREEN if is_active else Color("#b9cf8c"), true)
+	if is_active:
+		style.border_width_top = 4
 	return style
 
 
