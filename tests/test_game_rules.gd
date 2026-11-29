@@ -87,13 +87,13 @@ func _test_art_atlas_dimensions() -> void:
 		var files: PackedStringArray = DirAccess.get_files_at("res://assets/plants")
 		var expected: String = _asset_for_species(species)
 		_expect(files.has(expected), "Missing art atlas for %s." % species)
-		var image: Image = Image.new()
-		var error: Error = image.load("res://assets/plants/" + expected)
-		_expect(error == OK, "Could not load art atlas %s." % expected)
-		if error == OK:
-			_expect(image.get_width() == 512 and image.get_height() == 512, "Art atlas must be a 4-by-4 128px grid: %s." % expected)
+		var texture: Texture2D = load("res://assets/plants/" + expected) as Texture2D
+		_expect(texture != null, "Could not load imported art atlas %s." % expected)
+		if texture != null:
+			_expect(texture.get_width() == 512 and texture.get_height() == 512, "Art atlas must be a 4-by-4 128px grid: %s." % expected)
 
 
 func _asset_for_species(species: String) -> String:
 	var index: int = Rules.SPECIES.find(species)
 	return "plant_%02d_%s.png" % [index, species]
+
