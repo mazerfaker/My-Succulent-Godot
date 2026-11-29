@@ -24,6 +24,9 @@ var feedback_text: String = ""
 var plant_view: TextureRect
 var frame_clock: float = 0.0
 var animation_frame: int = 0
+var plant_reaction_remaining: float = 0.0
+var plant_tilt_tween: Tween
+var plant_bounce_tween: Tween
 var weather_animation_time: float = 0.0
 var weather_day_index: int = -1
 var weather_kind: String = "clear"
@@ -53,8 +56,10 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	frame_clock += delta
 	weather_animation_time += delta
+	plant_reaction_remaining = maxf(0.0, plant_reaction_remaining - delta)
 	save_clock += delta
 	_refresh_room_state()
+	_update_idle_plant_motion()
 	if frame_clock >= 0.24:
 		frame_clock = 0.0
 		animation_frame = (animation_frame + 1) % 4
@@ -274,6 +279,10 @@ func _build_home(page: VBoxContainer) -> void:
 		name_line += "  ·  Хворіє"
 	elif float(plant.get("water", 0.0)) < 25.0:
 		name_line += "  ·  Хоче пити"
+	elif float(plant.get("energy", 0.0)) < 18.0:
+		name_line += "  ·  Втомився"
+	elif float(plant.get("mood", 0.0)) < 25.0:
+		name_line += "  ·  Сумує"
 	var plant_name: Label = _label(name_line, 16, INK)
 	plant_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	page.add_child(plant_name)
@@ -288,10 +297,13 @@ func _build_home(page: VBoxContainer) -> void:
 	page.add_child(display)
 	plant_view = TextureRect.new()
 	plant_view.custom_minimum_size = Vector2(216, 216)
+	plant_view.pivot_offset = Vector2(108, 108)
 	plant_view.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	plant_view.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	plant_view.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	plant_view.mouse_filter = Control.MOUSE_FILTER_STOP
+	if is_dead:
+		plant_view.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	plant_view.gui_input.connect(_on_plant_input)
 	display.add_child(plant_view)
 	_update_plant_texture()
@@ -586,6 +598,17 @@ func _update_plant_texture() -> void:
 	plant_view.texture = image
 
 
+func _update_idle_plant_motion() -> void:
+	if not is_instance_valid(plant_view) or plant_reaction_remaining > 0.0:
+		return
+	var plant: Dictionary = GameRules.active_plant(game_data)
+	if plant.is_empty() or str(plant.get("status", "alive")) == "dead":
+		return
+	var breath: float = sin(weather_animation_time * 1.6) * 0.012
+	plant_view.rotation_degrees = sin(weather_animation_time * 1.1) * 0.8
+	plant_view.scale = Vector2.ONE * (1.0 + breath)
+
+
 func _on_plant_input(event: InputEvent) -> void:
 	var tapped: bool = false
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
@@ -601,6 +624,43 @@ func _apply_care(action: String) -> void:
 	feedback_text = str(result.get("message", ""))
 	_save_progress()
 	_render()
+	if bool(result.get("ok", false)):
+		_play_plant_reaction(action)
+
+
+func _play_plant_reaction(action: String) -> void:
+	if not is_instance_valid(plant_view):
+		return
+	if plant_tilt_tween != null and plant_tilt_tween.is_running():
+		plant_tilt_tween.kill()
+	if plant_bounce_tween != null and plant_bounce_tween.is_running():
+		plant_bounce_tween.kill()
+	plant_view.pivot_offset = plant_view.size * 0.5
+	var tilt: float = 3.0
+	var pulse: float = 0.045
+	match action:
+		"pet":
+			tilt = 4.0
+			pulse = 0.05
+		"play":
+			tilt = 5.5
+			pulse = 0.075
+		"rest":
+			tilt = 1.0
+			pulse = 0.025
+	plant_reaction_remaining = 0.56
+	plant_tilt_tween = create_tween()
+	plant_tilt_tween.set_trans(Tween.TRANS_SINE)
+	plant_tilt_tween.set_ease(Tween.EASE_OUT)
+	plant_tilt_tween.tween_property(plant_view, "rotation_degrees", -tilt, 0.12)
+	plant_tilt_tween.tween_property(plant_view, "rotation_degrees", tilt * 0.6, 0.16)
+	plant_tilt_tween.tween_property(plant_view, "rotation_degrees", 0.0, 0.22)
+	plant_bounce_tween = create_tween()
+	plant_bounce_tween.set_trans(Tween.TRANS_BACK)
+	plant_bounce_tween.set_ease(Tween.EASE_OUT)
+	plant_bounce_tween.tween_property(plant_view, "scale", Vector2(1.0 + pulse, 1.0 - pulse * 0.65), 0.12)
+	plant_bounce_tween.tween_property(plant_view, "scale", Vector2(0.985, 1.02), 0.18)
+	plant_bounce_tween.tween_property(plant_view, "scale", Vector2.ONE, 0.20)
 
 
 func _on_water() -> void:
