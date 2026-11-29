@@ -24,6 +24,10 @@ var feedback_text: String = ""
 var plant_view: TextureRect
 var frame_clock: float = 0.0
 var animation_frame: int = 0
+var weather_animation_time: float = 0.0
+var weather_day_index: int = -1
+var weather_kind: String = "clear"
+var room_day_phase: String = "day"
 var save_clock: float = 0.0
 var mini_game_active: bool = false
 var mini_game_finished: bool = false
@@ -40,6 +44,7 @@ var mini_game_targets: Array[Button] = []
 func _ready() -> void:
 	game_data = SaveStore.load_game(Time.get_unix_time_from_system())
 	GameRules.advance_time(game_data, Time.get_unix_time_from_system())
+	_refresh_room_state(true)
 	_save_progress()
 	resized.connect(queue_redraw)
 	_render()
@@ -47,11 +52,14 @@ func _ready() -> void:
 
 func _process(delta: float) -> void:
 	frame_clock += delta
+	weather_animation_time += delta
 	save_clock += delta
+	_refresh_room_state()
 	if frame_clock >= 0.24:
 		frame_clock = 0.0
 		animation_frame = (animation_frame + 1) % 4
 		_update_plant_texture()
+		queue_redraw()
 	if save_clock >= 20.0:
 		save_clock = 0.0
 		GameRules.advance_time(game_data, Time.get_unix_time_from_system())
@@ -75,18 +83,18 @@ func _draw_room() -> void:
 	var width: int = maxi(1, roundi(size.x))
 	var height: int = maxi(1, roundi(size.y))
 	draw_rect(Rect2(0, 0, width, height), PAPER)
-	var hour: int = int(Time.get_datetime_dict_from_system().get("hour", 12))
-	var is_night: bool = hour < 6 or hour >= 20
 	var window_rect: Rect2 = Rect2(int(width * 0.08), int(height * 0.13), int(width * 0.29), int(height * 0.18))
 	draw_rect(window_rect, INK)
-	draw_rect(window_rect.grow(-5), Color("#789872") if is_night else Color("#b9d88a"))
-	draw_rect(Rect2(window_rect.position.x + window_rect.size.x * 0.48, window_rect.position.y, 4, window_rect.size.y), DEEP_GREEN)
-	draw_rect(Rect2(window_rect.position.x, window_rect.position.y + window_rect.size.y * 0.56, window_rect.size.x, 4), DEEP_GREEN)
-	if is_night:
+	var sky_rect: Rect2 = window_rect.grow(-5)
+	draw_rect(sky_rect, _room_sky_color())
+	_draw_weather(sky_rect)
+	if room_day_phase == "night":
 		draw_rect(Rect2(window_rect.position.x + 14, window_rect.position.y + 13, 6, 6), CREAM)
 		draw_rect(Rect2(window_rect.position.x + 42, window_rect.position.y + 28, 4, 4), CREAM)
 	else:
 		draw_rect(Rect2(window_rect.position.x + 13, window_rect.position.y + 14, 12, 12), CREAM)
+	draw_rect(Rect2(window_rect.position.x + window_rect.size.x * 0.48, window_rect.position.y, 4, window_rect.size.y), DEEP_GREEN)
+	draw_rect(Rect2(window_rect.position.x, window_rect.position.y + window_rect.size.y * 0.56, window_rect.size.x, 4), DEEP_GREEN)
 	var shelf_y: int = int(height * 0.56)
 	draw_rect(Rect2(0, shelf_y, width, 6), DEEP_GREEN)
 	draw_rect(Rect2(0, shelf_y + 6, width, 3), MID_GREEN)
@@ -102,6 +110,75 @@ func _draw_room() -> void:
 	# A quiet shelf ornament gives the room depth without competing with the plant.
 	draw_rect(Rect2(width - 56, shelf_y - 20, 28, 18), DEEP_GREEN)
 	draw_rect(Rect2(width - 52, shelf_y - 16, 20, 13), LIGHT_GREEN)
+
+
+func _refresh_room_state(force: bool = false) -> void:
+	var now_epoch: int = int(Time.get_unix_time_from_system())
+	var date: Dictionary = Time.get_datetime_dict_from_unix_time(now_epoch)
+	var today: int = int(floor(float(now_epoch) / 86400.0))
+	var next_phase: String = _phase_for_hour(int(date.get("hour", 12)))
+	var changed: bool = force
+	if today != weather_day_index:
+		weather_day_index = today
+		weather_kind = _weather_for_day(today, int(date.get("month", 1)))
+		changed = true
+	if next_phase != room_day_phase:
+		room_day_phase = next_phase
+		changed = true
+	if changed:
+		queue_redraw()
+
+
+func _phase_for_hour(hour: int) -> String:
+	if hour >= 5 and hour < 9:
+		return "dawn"
+	if hour >= 9 and hour < 18:
+		return "day"
+	if hour >= 18 and hour < 21:
+		return "evening"
+	return "night"
+
+
+func _weather_for_day(day_index: int, month: int) -> String:
+	var roll: int = posmod(day_index * 37 + month * 19, 100)
+	if month == 12 or month <= 2:
+		if roll < 20:
+			return "snow"
+		if roll < 42:
+			return "rain"
+	elif roll < 28:
+		return "rain"
+	return "clear"
+
+
+func _room_sky_color() -> Color:
+	match room_day_phase:
+		"dawn": return LIGHT_GREEN
+		"day": return MID_GREEN
+		"evening": return DEEP_GREEN
+		_: return INK
+
+
+func _weather_caption() -> String:
+	var phase_names: Dictionary = {"dawn": "Світанок", "day": "День", "evening": "Вечір", "night": "Ніч"}
+	var weather_names: Dictionary = {"clear": "ясно", "rain": "дощ", "snow": "сніг"}
+	return "%s  ·  %s" % [str(phase_names.get(room_day_phase, "День")), str(weather_names.get(weather_kind, "ясно"))]
+
+
+func _draw_weather(area: Rect2) -> void:
+	if weather_kind == "clear" or area.size.x < 12.0 or area.size.y < 12.0:
+		return
+	var step: int = int(floor(weather_animation_time * 4.0))
+	var max_x: int = maxi(1, roundi(area.size.x) - 4)
+	var max_y: int = maxi(1, roundi(area.size.y) - 4)
+	var particle_color: Color = LIGHT_GREEN if room_day_phase == "night" or room_day_phase == "evening" else DEEP_GREEN
+	for index: int in range(8):
+		var x: float = area.position.x + 2.0 + float(posmod(index * 29 + step * 2, max_x))
+		var y: float = area.position.y + 2.0 + float(posmod(index * 31 + step * 3, max_y))
+		if weather_kind == "rain":
+			draw_line(Vector2(x, y), Vector2(x - 2.0, y + 4.0), particle_color, 1.0)
+		else:
+			draw_rect(Rect2(roundf(x), roundf(y), 2.0, 2.0), CREAM)
 
 
 func _render() -> void:
@@ -148,15 +225,29 @@ func _build_header() -> Control:
 	var row: HBoxContainer = HBoxContainer.new()
 	row.custom_minimum_size.y = 42
 	row.add_theme_constant_override("separation", 4)
-	var title: Label = _label("MY SUCCULENT", 18, INK)
+	var title: Label = _label("MY SUCCULENT", 16, INK)
+	title.autowrap_mode = TextServer.AUTOWRAP_OFF
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	row.add_child(title)
-	var wallet: Label = _label("🍃 %d  ◆ %d" % [int(game_data.get("leaves", 0)), int(game_data.get("diamonds", 0))], 13, INK)
+	var wallet: Label = _label("🍃 %s  ◆ %s" % [
+		_format_wallet_amount(int(game_data.get("leaves", 0))),
+		_format_wallet_amount(int(game_data.get("diamonds", 0)))
+	], 12, INK)
+	wallet.custom_minimum_size.x = 132
+	wallet.autowrap_mode = TextServer.AUTOWRAP_OFF
 	wallet.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	wallet.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	row.add_child(wallet)
 	return row
+
+
+func _format_wallet_amount(amount: int) -> String:
+	if amount >= 10000:
+		return "%.0fk" % (float(amount) / 1000.0)
+	if amount >= 1000:
+		return "%.1fk" % (float(amount) / 1000.0)
+	return str(maxi(0, amount))
 
 
 func _build_home(page: VBoxContainer) -> void:
@@ -176,6 +267,9 @@ func _build_home(page: VBoxContainer) -> void:
 	var plant_name: Label = _label(name_line, 16, INK)
 	plant_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	page.add_child(plant_name)
+	var room_caption: Label = _label(_weather_caption(), 11, DEEP_GREEN)
+	room_caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	page.add_child(room_caption)
 	page.add_child(_build_stat_grid(plant))
 
 	var display: CenterContainer = CenterContainer.new()
@@ -632,3 +726,4 @@ func _label(caption: String, font_size: int = 14, color: Color = INK) -> Label:
 	label.add_theme_color_override("font_color", color)
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	return label
+
