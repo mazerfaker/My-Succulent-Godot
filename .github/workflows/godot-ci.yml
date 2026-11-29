@@ -85,7 +85,7 @@ jobs:
           name: my-succulent-debug-builds
           path: |
             build/windows/MY_SUCCULENT.exe
+            build/windows/MY_SUCCULENT.pck
             build/android/MY_SUCCULENT.apk
           if-no-files-found: error
           retention-days: 14
-
