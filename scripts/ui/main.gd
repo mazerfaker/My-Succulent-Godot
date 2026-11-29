@@ -374,31 +374,82 @@ func _progress_bar(amount: float, height: int = 12) -> ProgressBar:
 
 func _build_collection(page: VBoxContainer) -> void:
 	page.add_child(_label("Колекція рослин", 19, INK))
-	page.add_child(_label("Новий вид коштує %d листочків. Відкриті рослини зберігаються разом." % GameRules.SPECIES_COST, 12, INK))
+	var unlocked: Array = game_data.get("unlocked_species", [])
+	page.add_child(_label("Відкрито %d із %d видів" % [unlocked.size(), GameRules.SPECIES.size()], 12, DEEP_GREEN))
+	page.add_child(_label("Обирай рослину або відкривай нову за %d 🍃." % GameRules.SPECIES_COST, 11, INK))
+	var scroll: ScrollContainer = ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	page.add_child(scroll)
 	var grid: GridContainer = GridContainer.new()
 	grid.columns = 3
-	grid.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	grid.add_theme_constant_override("h_separation", 6)
 	grid.add_theme_constant_override("v_separation", 6)
-	var unlocked: Array = game_data.get("unlocked_species", [])
+	scroll.add_child(grid)
 	for species: String in GameRules.SPECIES:
 		var owned: bool = unlocked.has(species)
-		var selected_plant: Dictionary = _plant_for_species(species)
-		var selected: bool = not selected_plant.is_empty() and int(selected_plant.get("id", -1)) == int(game_data.get("active_plant_id", -2))
-		var title: String = GameRules.species_name(species)
-		if selected:
-			title += "\nОбрано"
-		elif owned:
-			title += "\nОбрати"
-		else:
-			title += "\n%d 🍃" % GameRules.SPECIES_COST
-		var item: Button = _button(title, _on_species_pressed.bind(species), 78)
-		item.custom_minimum_size.x = 94
-		item.disabled = not owned and int(game_data.get("leaves", 0)) < GameRules.SPECIES_COST
-		grid.add_child(item)
-	page.add_child(grid)
+		var plant: Dictionary = _plant_for_species(species)
+		var selected: bool = not plant.is_empty() and int(plant.get("id", -1)) == int(game_data.get("active_plant_id", -2))
+		var stage: int = GameRules.growth_stage(float(plant.get("growth", 0.0))) if not plant.is_empty() else 0
+		var card: PanelContainer = PanelContainer.new()
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		card.custom_minimum_size = Vector2(0, 150)
+		card.add_theme_stylebox_override("panel", _selected_card_style() if selected else _card_style())
+		var content: VBoxContainer = VBoxContainer.new()
+		content.add_theme_constant_override("separation", 3)
+		card.add_child(content)
+		var preview_holder: CenterContainer = CenterContainer.new()
+		preview_holder.custom_minimum_size.y = 62
+		content.add_child(preview_holder)
+		var preview: TextureRect = TextureRect.new()
+		preview.custom_minimum_size = Vector2(60, 60)
+		preview.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		preview.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		preview.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		preview.texture = _species_preview_texture(species, stage)
+		preview_holder.add_child(preview)
+		var name_label: Label = _label(GameRules.species_name(species), 11, INK)
+		name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		content.add_child(name_label)
+		var detail_text: String = "Закрито · %d 🍃" % GameRules.SPECIES_COST
+		if owned:
+			if str(plant.get("status", "alive")) == "dead":
+				detail_text = "Зів'яв"
+			else:
+				detail_text = "%s · %d%%" % [GameRules.growth_stage_name(stage), roundi(float(plant.get("growth", 0.0)))]
+		var detail_label: Label = _label(detail_text, 9, DEEP_GREEN)
+		detail_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		content.add_child(detail_label)
+		var action_text: String = "Відкрити" if not owned else ("Обрано" if selected else "Обрати")
+		var action_button: Button = _button(action_text, _on_species_pressed.bind(species), 34)
+		action_button.add_theme_font_size_override("font_size", 11)
+		action_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		action_button.disabled = selected or (not owned and int(game_data.get("leaves", 0)) < GameRules.SPECIES_COST)
+		content.add_child(action_button)
+		grid.add_child(card)
 	if not feedback_text.is_empty():
 		page.add_child(_label(feedback_text, 13, DEEP_GREEN))
+
+
+func _species_preview_texture(species: String, stage: int) -> Texture2D:
+	var asset: String = str(SPECIES_ASSETS.get(species, SPECIES_ASSETS["classic"]))
+	var atlas: Texture2D = load("res://assets/plants/" + asset) as Texture2D
+	if atlas == null:
+		return null
+	var preview: AtlasTexture = AtlasTexture.new()
+	preview.atlas = atlas
+	preview.region = Rect2(0, clampi(stage, 0, 3) * 128, 128, 128)
+	return preview
+
+
+func _selected_card_style() -> StyleBoxFlat:
+	var style: StyleBoxFlat = _card_style()
+	style.bg_color = LIGHT_GREEN
+	style.border_color = INK
+	style.border_width_top = 4
+	return style
 
 
 func _build_daily(page: VBoxContainer) -> void:
