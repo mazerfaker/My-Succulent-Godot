@@ -200,12 +200,22 @@ func _render() -> void:
 	page.add_theme_constant_override("separation", 8)
 	margin.add_child(page)
 	page.add_child(_build_header())
+	var screen_scroll: ScrollContainer = ScrollContainer.new()
+	screen_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	screen_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	screen_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	page.add_child(screen_scroll)
+	var screen_content: VBoxContainer = VBoxContainer.new()
+	screen_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	screen_content.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	screen_content.add_theme_constant_override("separation", 8)
+	screen_scroll.add_child(screen_content)
 	match current_screen:
-		"plants": _build_collection(page)
-		"games": _build_games(page)
-		"daily": _build_daily(page)
-		"settings": _build_settings(page)
-		_: _build_home(page)
+		"plants": _build_collection(screen_content)
+		"games": _build_games(screen_content)
+		"daily": _build_daily(screen_content)
+		"settings": _build_settings(screen_content)
+		_: _build_home(screen_content)
 	page.add_child(_build_navigation())
 
 
@@ -377,17 +387,11 @@ func _build_collection(page: VBoxContainer) -> void:
 	var unlocked: Array = game_data.get("unlocked_species", [])
 	page.add_child(_label("Відкрито %d із %d видів" % [unlocked.size(), GameRules.SPECIES.size()], 12, DEEP_GREEN))
 	page.add_child(_label("Обирай рослину або відкривай нову за %d 🍃." % GameRules.SPECIES_COST, 11, INK))
-	var scroll: ScrollContainer = ScrollContainer.new()
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	page.add_child(scroll)
 	var grid: GridContainer = GridContainer.new()
 	grid.columns = 3
 	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	grid.add_theme_constant_override("h_separation", 6)
 	grid.add_theme_constant_override("v_separation", 6)
-	scroll.add_child(grid)
 	for species: String in GameRules.SPECIES:
 		var owned: bool = unlocked.has(species)
 		var plant: Dictionary = _plant_for_species(species)
@@ -429,6 +433,7 @@ func _build_collection(page: VBoxContainer) -> void:
 		action_button.disabled = selected or (not owned and int(game_data.get("leaves", 0)) < GameRules.SPECIES_COST)
 		content.add_child(action_button)
 		grid.add_child(card)
+	page.add_child(grid)
 	if not feedback_text.is_empty():
 		page.add_child(_label(feedback_text, 13, DEEP_GREEN))
 
