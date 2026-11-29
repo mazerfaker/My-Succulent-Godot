@@ -1,0 +1,522 @@
+extends Control
+
+const INK: Color = Color("#263d32")
+const DEEP_GREEN: Color = Color("#456c4c")
+const MID_GREEN: Color = Color("#84a965")
+const LIGHT_GREEN: Color = Color("#cfe49a")
+const PAPER: Color = Color("#e5edc1")
+const CREAM: Color = Color("#f3f0d7")
+const SPECIES_ASSETS: Dictionary = {
+	"classic": "plant_00_classic.png",
+	"aloe": "plant_01_aloe.png",
+	"cactus": "plant_02_cactus.png",
+	"haworthia": "plant_03_haworthia.png",
+	"echeveria": "plant_04_echeveria.png",
+	"sedum": "plant_05_sedum.png",
+	"lithops": "plant_06_lithops.png",
+	"crystal": "plant_07_crystal.png",
+	"night": "plant_08_night.png"
+}
+
+var game_data: Dictionary = {}
+var current_screen: String = "home"
+var feedback_text: String = ""
+var plant_view: TextureRect
+var frame_clock: float = 0.0
+var animation_frame: int = 0
+var save_clock: float = 0.0
+
+
+func _ready() -> void:
+	game_data = SaveStore.load_game(Time.get_unix_time_from_system())
+	GameRules.advance_time(game_data, Time.get_unix_time_from_system())
+	_save_progress()
+	resized.connect(queue_redraw)
+	_render()
+
+
+func _process(delta: float) -> void:
+	frame_clock += delta
+	save_clock += delta
+	if frame_clock >= 0.24:
+		frame_clock = 0.0
+		animation_frame = (animation_frame + 1) % 4
+		_update_plant_texture()
+	if save_clock >= 20.0:
+		save_clock = 0.0
+		GameRules.advance_time(game_data, Time.get_unix_time_from_system())
+		_save_progress()
+		if current_screen == "home":
+			_render()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST or what == NOTIFICATION_APPLICATION_PAUSED:
+		_save_progress()
+
+
+func _draw() -> void:
+	_draw_room()
+
+
+func _draw_room() -> void:
+	var width: int = maxi(1, roundi(size.x))
+	var height: int = maxi(1, roundi(size.y))
+	draw_rect(Rect2(0, 0, width, height), PAPER)
+	var hour: int = int(Time.get_datetime_dict_from_system().get("hour", 12))
+	var is_night: bool = hour < 6 or hour >= 20
+	var window_rect: Rect2 = Rect2(int(width * 0.08), int(height * 0.13), int(width * 0.29), int(height * 0.18))
+	draw_rect(window_rect, INK)
+	draw_rect(window_rect.grow(-5), Color("#789872") if is_night else Color("#b9d88a"))
+	draw_rect(Rect2(window_rect.position.x + window_rect.size.x * 0.48, window_rect.position.y, 4, window_rect.size.y), DEEP_GREEN)
+	draw_rect(Rect2(window_rect.position.x, window_rect.position.y + window_rect.size.y * 0.56, window_rect.size.x, 4), DEEP_GREEN)
+	if is_night:
+		draw_rect(Rect2(window_rect.position.x + 14, window_rect.position.y + 13, 6, 6), CREAM)
+		draw_rect(Rect2(window_rect.position.x + 42, window_rect.position.y + 28, 4, 4), CREAM)
+	else:
+		draw_rect(Rect2(window_rect.position.x + 13, window_rect.position.y + 14, 12, 12), CREAM)
+	var shelf_y: int = int(height * 0.56)
+	draw_rect(Rect2(0, shelf_y, width, 6), DEEP_GREEN)
+	draw_rect(Rect2(0, shelf_y + 6, width, 3), MID_GREEN)
+	var floor_y: int = int(height * 0.78)
+	draw_rect(Rect2(0, floor_y, width, height - floor_y), Color("#a8c27e"))
+	draw_rect(Rect2(0, floor_y, width, 4), DEEP_GREEN)
+	for plank: int in range(1, 5):
+		var y: int = floor_y + int((height - floor_y) * float(plank) / 5.0)
+		draw_rect(Rect2(0, y, width, 2), MID_GREEN)
+	for seam: int in range(1, 4):
+		var x: int = int(width * float(seam) / 4.0)
+		draw_rect(Rect2(x, floor_y + 6, 2, height - floor_y - 6), MID_GREEN)
+	# A quiet shelf ornament gives the room depth without competing with the plant.
+	draw_rect(Rect2(width - 56, shelf_y - 20, 28, 18), DEEP_GREEN)
+	draw_rect(Rect2(width - 52, shelf_y - 16, 20, 13), LIGHT_GREEN)
+
+
+func _render() -> void:
+	queue_redraw()
+	for child: Node in get_children():
+		remove_child(child)
+		child.queue_free()
+	plant_view = null
+	var safe_margins: Vector2i = _safe_area_margins()
+	var margin: MarginContainer = MarginContainer.new()
+	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	margin.add_theme_constant_override("margin_left", 14)
+	margin.add_theme_constant_override("margin_right", 14)
+	margin.add_theme_constant_override("margin_top", safe_margins.x)
+	margin.add_theme_constant_override("margin_bottom", safe_margins.y)
+	add_child(margin)
+
+	var page: VBoxContainer = VBoxContainer.new()
+	page.add_theme_constant_override("separation", 8)
+	margin.add_child(page)
+	page.add_child(_build_header())
+	match current_screen:
+		"plants": _build_collection(page)
+		"daily": _build_daily(page)
+		"settings": _build_settings(page)
+		_: _build_home(page)
+	page.add_child(_build_navigation())
+
+
+func _safe_area_margins() -> Vector2i:
+	var viewport_height: float = maxf(1.0, get_viewport_rect().size.y)
+	var screen_size: Vector2i = DisplayServer.screen_get_size()
+	var safe_rect: Rect2i = DisplayServer.get_display_safe_area()
+	if screen_size.y <= 0:
+		return Vector2i(26, 30)
+	var ratio: float = viewport_height / float(screen_size.y)
+	var top_inset: int = roundi(maxf(0.0, float(safe_rect.position.y)) * ratio)
+	var bottom_inset: int = roundi(maxf(0.0, float(screen_size.y - safe_rect.end.y)) * ratio)
+	return Vector2i(maxi(22, top_inset), maxi(28, bottom_inset))
+
+
+func _build_header() -> Control:
+	var row: HBoxContainer = HBoxContainer.new()
+	row.custom_minimum_size.y = 42
+	row.add_theme_constant_override("separation", 4)
+	var title: Label = _label("MY SUCCULENT", 18, INK)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	row.add_child(title)
+	var wallet: Label = _label("🍃 %d  ◆ %d" % [int(game_data.get("leaves", 0)), int(game_data.get("diamonds", 0))], 13, INK)
+	wallet.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	wallet.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	row.add_child(wallet)
+	return row
+
+
+func _build_home(page: VBoxContainer) -> void:
+	var plant: Dictionary = GameRules.active_plant(game_data)
+	if plant.is_empty():
+		return
+	var species: String = str(plant.get("species", "classic"))
+	var is_dead: bool = str(plant.get("status", "alive")) == "dead"
+	var stage: int = GameRules.growth_stage(float(plant.get("growth", 0.0)))
+	var name_line: String = "%s  ·  %s" % [GameRules.species_name(species), GameRules.growth_stage_name(stage)]
+	if is_dead:
+		name_line = "%s  ·  Зів'яв" % GameRules.species_name(species)
+	var plant_name: Label = _label(name_line, 16, INK)
+	plant_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	page.add_child(plant_name)
+	page.add_child(_build_stat_grid(plant))
+
+	var display: CenterContainer = CenterContainer.new()
+	display.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	display.custom_minimum_size = Vector2(0, 206)
+	page.add_child(display)
+	plant_view = TextureRect.new()
+	plant_view.custom_minimum_size = Vector2(216, 216)
+	plant_view.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	plant_view.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	plant_view.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	plant_view.mouse_filter = Control.MOUSE_FILTER_STOP
+	plant_view.gui_input.connect(_on_plant_input)
+	display.add_child(plant_view)
+	_update_plant_texture()
+	if is_dead:
+		plant_view.modulate = Color(0.55, 0.59, 0.48, 1.0)
+
+	var growth_label: Label = _label("Розвиток  ·  %d%%" % roundi(float(plant.get("growth", 0.0))), 13, INK)
+	growth_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	page.add_child(growth_label)
+	var growth_bar: ProgressBar = _progress_bar(float(plant.get("growth", 0.0)))
+	page.add_child(growth_bar)
+	if is_dead:
+		var replant: Button = _button("Пересадити за 20 🍃", _on_replant)
+		replant.disabled = int(game_data.get("leaves", 0)) < GameRules.REPLANT_COST
+		page.add_child(replant)
+	else:
+		var actions: HBoxContainer = HBoxContainer.new()
+		actions.add_theme_constant_override("separation", 6)
+		var water_button: Button = _button("Полити", _on_water, 48)
+		var play_button: Button = _button("Грати", _on_play, 48)
+		var rest_button: Button = _button("Відпочити", _on_rest, 48)
+		water_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		play_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		rest_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		actions.add_child(water_button)
+		actions.add_child(play_button)
+		actions.add_child(rest_button)
+		page.add_child(actions)
+	if not feedback_text.is_empty():
+		var feedback: Label = _label(feedback_text, 12, DEEP_GREEN)
+		feedback.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		page.add_child(feedback)
+
+
+func _build_stat_grid(plant: Dictionary) -> GridContainer:
+	var grid: GridContainer = GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 7)
+	grid.add_theme_constant_override("v_separation", 5)
+	grid.add_child(_stat_card("Вода", float(plant.get("water", 0.0))))
+	grid.add_child(_stat_card("Настрій", float(plant.get("mood", 0.0))))
+	grid.add_child(_stat_card("Здоров'я", float(plant.get("health", 0.0))))
+	grid.add_child(_stat_card("Енергія", float(plant.get("energy", 0.0))))
+	return grid
+
+
+func _stat_card(caption: String, amount: float) -> PanelContainer:
+	var panel: PanelContainer = PanelContainer.new()
+	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	panel.add_theme_stylebox_override("panel", _card_style())
+	var stack: VBoxContainer = VBoxContainer.new()
+	stack.add_theme_constant_override("separation", 3)
+	panel.add_child(stack)
+	var label: Label = _label("%s  %d%%" % [caption, roundi(amount)], 12, INK)
+	stack.add_child(label)
+	stack.add_child(_progress_bar(amount, 10))
+	return panel
+
+
+func _progress_bar(amount: float, height: int = 12) -> ProgressBar:
+	var bar: ProgressBar = ProgressBar.new()
+	bar.min_value = 0.0
+	bar.max_value = 100.0
+	bar.value = clampf(amount, 0.0, 100.0)
+	bar.show_percentage = false
+	bar.custom_minimum_size.y = height
+	var background: StyleBoxFlat = StyleBoxFlat.new()
+	background.bg_color = Color("#b1c68b")
+	var fill: StyleBoxFlat = StyleBoxFlat.new()
+	fill.bg_color = DEEP_GREEN
+	bar.add_theme_stylebox_override("background", background)
+	bar.add_theme_stylebox_override("fill", fill)
+	return bar
+
+
+func _build_collection(page: VBoxContainer) -> void:
+	page.add_child(_label("Колекція рослин", 19, INK))
+	page.add_child(_label("Новий вид коштує %d листочків. Відкриті рослини зберігаються разом." % GameRules.SPECIES_COST, 12, INK))
+	var grid: GridContainer = GridContainer.new()
+	grid.columns = 3
+	grid.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	grid.add_theme_constant_override("h_separation", 6)
+	grid.add_theme_constant_override("v_separation", 6)
+	var unlocked: Array = game_data.get("unlocked_species", [])
+	for species: String in GameRules.SPECIES:
+		var owned: bool = unlocked.has(species)
+		var selected_plant: Dictionary = _plant_for_species(species)
+		var selected: bool = not selected_plant.is_empty() and int(selected_plant.get("id", -1)) == int(game_data.get("active_plant_id", -2))
+		var title: String = GameRules.species_name(species)
+		if selected:
+			title += "\nОбрано"
+		elif owned:
+			title += "\nОбрати"
+		else:
+			title += "\n%d 🍃" % GameRules.SPECIES_COST
+		var item: Button = _button(title, _on_species_pressed.bind(species), 78)
+		item.custom_minimum_size.x = 94
+		item.disabled = not owned and int(game_data.get("leaves", 0)) < GameRules.SPECIES_COST
+		grid.add_child(item)
+	page.add_child(grid)
+	if not feedback_text.is_empty():
+		page.add_child(_label(feedback_text, 13, DEEP_GREEN))
+
+
+func _build_daily(page: VBoxContainer) -> void:
+	page.add_child(_label("Щоденний догляд", 20, INK))
+	var today: int = int(floor(float(Time.get_unix_time_from_system()) / 86400.0))
+	var claimed: bool = int(game_data.get("daily_claim_day", -1)) == today
+	var daily_panel: PanelContainer = PanelContainer.new()
+	daily_panel.add_theme_stylebox_override("panel", _card_style())
+	var daily_stack: VBoxContainer = VBoxContainer.new()
+	daily_stack.add_theme_constant_override("separation", 8)
+	daily_panel.add_child(daily_stack)
+	daily_stack.add_child(_label("Серія входів: %d дн." % int(game_data.get("daily_streak", 0)), 15, INK))
+	daily_stack.add_child(_label("Забирай нагороду раз на день. Кожен сьомий день дає 1 діамант.", 12, INK))
+	var daily_button: Button = _button("Отримати 5 🍃", _on_claim_daily, 48)
+	daily_button.disabled = claimed
+	daily_stack.add_child(daily_button)
+	page.add_child(daily_panel)
+
+	var task_day: int = int(game_data.get("task_day", -1))
+	var task_count: int = int(game_data.get("task_care_count", 0)) if task_day == today else 0
+	var task_claimed: bool = bool(game_data.get("task_claimed", false)) if task_day == today else false
+	var task_panel: PanelContainer = PanelContainer.new()
+	task_panel.add_theme_stylebox_override("panel", _card_style())
+	var task_stack: VBoxContainer = VBoxContainer.new()
+	task_stack.add_theme_constant_override("separation", 8)
+	task_panel.add_child(task_stack)
+	task_stack.add_child(_label("Завдання дня", 15, INK))
+	task_stack.add_child(_label("Виконай три дії догляду: %d/3" % task_count, 12, INK))
+	var task_button: Button = _button("Забрати 10 🍃", _on_claim_task, 48)
+	task_button.disabled = task_count < 3 or task_claimed
+	task_stack.add_child(task_button)
+	page.add_child(task_panel)
+	if not feedback_text.is_empty():
+		page.add_child(_label(feedback_text, 13, DEEP_GREEN))
+
+
+func _build_settings(page: VBoxContainer) -> void:
+	page.add_child(_label("Налаштування", 20, INK))
+	page.add_child(_label("Прогрес зберігається на цьому пристрої. Час догляду продовжується, коли гра закрита.", 13, INK))
+	page.add_child(_button("Зберегти прогрес", _on_save_now, 48))
+	page.add_child(_button("Почати нову гру…", _on_new_game_dialog, 48))
+	if not feedback_text.is_empty():
+		page.add_child(_label(feedback_text, 13, DEEP_GREEN))
+
+
+func _build_navigation() -> HBoxContainer:
+	var bar: HBoxContainer = HBoxContainer.new()
+	bar.custom_minimum_size.y = 48
+	bar.add_theme_constant_override("separation", 5)
+	var entries: Array[Dictionary] = [
+		{"id": "home", "label": "Дім"},
+		{"id": "plants", "label": "Рослини"},
+		{"id": "daily", "label": "Щодня"},
+		{"id": "settings", "label": "Налашт."}
+	]
+	for entry: Dictionary in entries:
+		var button: Button = _button(str(entry["label"]), _on_navigate.bind(str(entry["id"])), 46)
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		if str(entry["id"]) == current_screen:
+			button.modulate = LIGHT_GREEN
+		bar.add_child(button)
+	return bar
+
+
+func _plant_for_species(species: String) -> Dictionary:
+	var plants: Variant = game_data.get("plants", [])
+	if plants is Array:
+		for value: Variant in plants:
+			if value is Dictionary and str(value.get("species", "")) == species:
+				return value
+	return {}
+
+
+func _update_plant_texture() -> void:
+	if not is_instance_valid(plant_view):
+		return
+	var plant: Dictionary = GameRules.active_plant(game_data)
+	if plant.is_empty():
+		return
+	var species: String = str(plant.get("species", "classic"))
+	var asset: String = str(SPECIES_ASSETS.get(species, SPECIES_ASSETS["classic"]))
+	var atlas: Texture2D = load("res://assets/plants/" + asset) as Texture2D
+	if atlas == null:
+		return
+	var stage: int = GameRules.growth_stage(float(plant.get("growth", 0.0)))
+	var frame: int = animation_frame
+	var image: AtlasTexture = AtlasTexture.new()
+	image.atlas = atlas
+	image.region = Rect2(frame * 128, stage * 128, 128, 128)
+	plant_view.texture = image
+
+
+func _on_plant_input(event: InputEvent) -> void:
+	var tapped: bool = false
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		tapped = true
+	elif event is InputEventScreenTouch and event.pressed:
+		tapped = true
+	if tapped:
+		_apply_care("pet")
+
+
+func _apply_care(action: String) -> void:
+	var result: Dictionary = GameRules.perform_action(game_data, action, Time.get_unix_time_from_system())
+	feedback_text = str(result.get("message", ""))
+	_save_progress()
+	_render()
+
+
+func _on_water() -> void:
+	_apply_care("water")
+
+
+func _on_play() -> void:
+	_apply_care("play")
+
+
+func _on_rest() -> void:
+	_apply_care("rest")
+
+
+func _on_species_pressed(species: String) -> void:
+	var owned: Array = game_data.get("unlocked_species", [])
+	if owned.has(species):
+		var plant: Dictionary = _plant_for_species(species)
+		if not plant.is_empty():
+			GameRules.select_plant(game_data, int(plant.get("id", -1)))
+			feedback_text = "Обрано: %s." % GameRules.species_name(species)
+	else:
+		var result: Dictionary = GameRules.buy_species(game_data, species, Time.get_unix_time_from_system())
+		feedback_text = str(result.get("message", ""))
+	_save_progress()
+	_render()
+
+
+func _on_replant() -> void:
+	var result: Dictionary = GameRules.replant_active(game_data, Time.get_unix_time_from_system())
+	feedback_text = str(result.get("message", ""))
+	_save_progress()
+	_render()
+
+
+func _on_claim_daily() -> void:
+	var result: Dictionary = GameRules.claim_daily_reward(game_data, Time.get_unix_time_from_system())
+	feedback_text = str(result.get("message", ""))
+	_save_progress()
+	_render()
+
+
+func _on_claim_task() -> void:
+	var result: Dictionary = GameRules.claim_care_task(game_data, Time.get_unix_time_from_system())
+	feedback_text = str(result.get("message", ""))
+	_save_progress()
+	_render()
+
+
+func _on_navigate(screen: String) -> void:
+	current_screen = screen
+	feedback_text = ""
+	_render()
+
+
+func _on_save_now() -> void:
+	feedback_text = "Прогрес збережено."
+	_save_progress()
+	_render()
+
+
+func _on_new_game_dialog() -> void:
+	var dialog: ConfirmationDialog = ConfirmationDialog.new()
+	dialog.title = "Почати нову гру?"
+	dialog.dialog_text = "Ця дія замінить локальне збереження та всіх вихованців. Продовжити?"
+	dialog.confirmed.connect(_start_new_game)
+	add_child(dialog)
+	dialog.popup_centered(Vector2i(300, 140))
+
+
+func _start_new_game() -> void:
+	game_data = GameRules.create_new_game(Time.get_unix_time_from_system())
+	current_screen = "home"
+	feedback_text = "Нова гра почалася."
+	_save_progress()
+	_render()
+
+
+func _save_progress() -> void:
+	game_data["last_update_epoch"] = Time.get_unix_time_from_system()
+	var save_error: Error = SaveStore.save_game(game_data)
+	if save_error != OK:
+		push_warning("Не вдалося зберегти прогрес: %s" % error_string(save_error))
+
+
+func _button(caption: String, callback: Callable, min_height: int = 44) -> Button:
+	var button: Button = Button.new()
+	button.text = caption
+	button.custom_minimum_size.y = min_height
+	button.add_theme_font_size_override("font_size", 14)
+	button.add_theme_color_override("font_color", INK)
+	button.add_theme_color_override("font_hover_color", INK)
+	button.add_theme_color_override("font_pressed_color", INK)
+	button.add_theme_stylebox_override("normal", _button_style(MID_GREEN))
+	button.add_theme_stylebox_override("hover", _button_style(LIGHT_GREEN))
+	button.add_theme_stylebox_override("pressed", _button_style(Color("#759b5b")))
+	button.add_theme_stylebox_override("disabled", _button_style(Color("#b9c9a0")))
+	button.pressed.connect(callback)
+	return button
+
+
+func _button_style(color: Color) -> StyleBoxFlat:
+	var style: StyleBoxFlat = StyleBoxFlat.new()
+	style.bg_color = color
+	style.border_color = DEEP_GREEN
+	style.border_width_left = 2
+	style.border_width_top = 2
+	style.border_width_right = 2
+	style.border_width_bottom = 2
+	style.corner_radius_top_left = 3
+	style.corner_radius_top_right = 3
+	style.corner_radius_bottom_left = 3
+	style.corner_radius_bottom_right = 3
+	style.content_margin_left = 5
+	style.content_margin_right = 5
+	return style
+
+
+func _card_style() -> StyleBoxFlat:
+	var style: StyleBoxFlat = StyleBoxFlat.new()
+	style.bg_color = Color("#d5e5a8")
+	style.border_color = DEEP_GREEN
+	style.border_width_left = 2
+	style.border_width_top = 2
+	style.border_width_right = 2
+	style.border_width_bottom = 2
+	style.content_margin_left = 8
+	style.content_margin_right = 8
+	style.content_margin_top = 5
+	style.content_margin_bottom = 5
+	return style
+
+
+func _label(caption: String, font_size: int = 14, color: Color = INK) -> Label:
+	var label: Label = Label.new()
+	label.text = caption
+	label.add_theme_font_size_override("font_size", font_size)
+	label.add_theme_color_override("font_color", color)
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	return label

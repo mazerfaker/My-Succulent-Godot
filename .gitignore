@@ -1,0 +1,14 @@
+.godot/
+.import/
+build/
+*.apk
+*.aab
+*.exe
+*.pck
+*.keystore
+*.jks
+*.p12
+*.mobileprovision
+*.tmp
+*.bak
+
